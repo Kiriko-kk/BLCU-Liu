@@ -1,0 +1,230 @@
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.datasets import make_classification
+from sklearn.preprocessing import StandardScaler
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score
+
+
+np.random.seed(42)
+# 生成线性可分数据集
+X, y = make_classification(n_samples=100, n_features=2, n_redundant=0,
+                           n_clusters_per_class=1, random_state=42)
+y = np.where(y == 0, -1, 1)  # 标签转换为{-1, 1}
+
+# 数据标准化 + 划分训练集/测试集
+scaler = StandardScaler()
+X_scaled = scaler.fit_transform(X)
+X_train, X_test, y_train, y_test = train_test_split(
+    X_scaled, y, test_size=0.2, random_state=42
+)
+
+
+class Perceptron:
+    def __init__(self, lr=0.01, max_iter=1000):
+        self.lr = lr          # 学习率
+        self.max_iter = max_iter  # 最大迭代次数
+        self.w = None         # 权重
+        self.b = 0            # 偏置
+        self.losses = []      # 记录误分类点数量
+
+    def fit(self, X, y):
+        n_samples, n_features = X.shape
+        self.w = np.zeros(n_features)
+        self.b = 0
+        self.losses = []
+
+        for _ in range(self.max_iter):
+            loss = 0
+            for xi, yi in zip(X, y):
+                if yi * (np.dot(self.w, xi) + self.b) <= 0:
+                    self.w += self.lr * yi * xi
+                    self.b += self.lr * yi
+                    loss += 1
+            self.losses.append(loss)
+            if loss == 0:
+                break
+        return self
+
+    def predict(self, X):
+        return np.sign(np.dot(X, self.w) + self.b)
+
+
+class DualPerceptron:
+    def __init__(self, lr=0.01, max_iter=1000):
+        self.lr = lr
+        self.max_iter = max_iter
+        self.alpha = None
+        self.b = 0
+        self.X = None
+        self.y = None
+
+    def fit(self, X, y):
+        n_samples, _ = X.shape
+        self.alpha = np.zeros(n_samples)
+        self.b = 0
+        self.X = X
+        self.y = y
+        gram = np.dot(X, X.T)  # 计算Gram矩阵
+
+        for _ in range(self.max_iter):
+            for i in range(n_samples):
+                if y[i] * (np.sum(self.alpha * y * gram[i]) + self.b) <= 0:
+                    self.alpha[i] += self.lr
+                    self.b += self.lr * y[i]
+        return self
+
+    def predict(self, X):
+        return np.sign(np.dot(np.dot(self.alpha * self.y, self.X), X.T) + self.b)
+
+
+class PerceptronBGD:
+    def __init__(self, lr=0.01, max_iter=1000):
+        self.lr = lr
+        self.max_iter = max_iter
+        self.w = None
+        self.b = 0
+        self.losses = []
+
+    def fit(self, X, y):
+        n_samples, n_features = X.shape
+        self.w = np.zeros(n_features)
+        self.b = 0
+        self.losses = []
+
+        for _ in range(self.max_iter):
+            output = np.dot(X, self.w) + self.b
+            misclassified = y * output <= 0
+            loss = np.sum(misclassified)
+            self.losses.append(loss)
+
+            if loss == 0:
+                break
+
+            self.w += self.lr * np.sum(y[misclassified, np.newaxis] * X[misclassified], axis=0)
+            self.b += self.lr * np.sum(y[misclassified])
+        return self
+
+    def predict(self, X):
+        return np.sign(np.dot(X, self.w) + self.b)
+
+class PerceptronMiniBatch:
+    def __init__(self, lr=0.01, max_iter=1000, batch_size=10):
+        self.lr = lr
+        self.max_iter = max_iter
+        self.batch_size = batch_size
+        self.w = None
+        self.b = 0
+        self.losses = []
+
+    def fit(self, X, y):
+        n_samples, n_features = X.shape
+        self.w = np.zeros(n_features)
+        self.b = 0
+        self.losses = []
+
+        for _ in range(self.max_iter):
+            indices = np.random.permutation(n_samples)
+            X_shuffled, y_shuffled = X[indices], y[indices]
+            total_loss = 0
+
+            for i in range(0, n_samples, self.batch_size):
+                X_batch = X_shuffled[i:i+self.batch_size]
+                y_batch = y_shuffled[i:i+self.batch_size]
+                output = np.dot(X_batch, self.w) + self.b
+                misclassified = y_batch * output <= 0
+                loss = np.sum(misclassified)
+                total_loss += loss
+
+                if loss > 0:
+                    self.w += self.lr * np.sum(y_batch[misclassified, np.newaxis] * X_batch[misclassified], axis=0)
+                    self.b += self.lr * np.sum(y_batch[misclassified])
+
+            self.losses.append(total_loss)
+            if total_loss == 0:
+                break
+        return self
+
+    def predict(self, X):
+        return np.sign(np.dot(X, self.w) + self.b)
+
+
+def plot_decision_boundary(model, X, y, title="决策边界"):
+    x1_min, x1_max = X[:,0].min()-1, X[:,0].max()+1
+    x2_min, x2_max = X[:,1].min()-1, X[:,1].max()+1
+    xx1, xx2 = np.meshgrid(np.linspace(x1_min, x1_max, 100),
+                           np.linspace(x2_min, x2_max, 100))
+    Z = model.predict(np.c_[xx1.ravel(), xx2.ravel()])
+    Z = Z.reshape(xx1.shape)
+    plt.figure(figsize=(8,6))
+    plt.contourf(xx1, xx2, Z, alpha=0.3)
+    plt.scatter(X[:,0], X[:,1], c=y, edgecolors='k')
+    plt.xlabel("特征1")
+    plt.ylabel("特征2")
+    plt.title(title)
+    plt.show()
+
+def plot_loss_curve(losses, title="损失曲线"):
+    plt.figure(figsize=(8,4))
+    plt.plot(range(len(losses)), losses)
+    plt.xlabel("迭代轮次")
+    plt.ylabel("误分类点数量")
+    plt.title(title)
+    plt.grid(True)
+    plt.show()
+
+if __name__ == "__main__":
+    # 1. SGD训练
+    print("=== 原始形式（SGD）===")
+    model_sgd = Perceptron(lr=0.1, max_iter=100)
+    model_sgd.fit(X_train, y_train)
+    print(f"测试集准确率: {accuracy_score(y_test, model_sgd.predict(X_test)):.4f}")
+    plot_loss_curve(model_sgd.losses, "SGD损失曲线")
+    plot_decision_boundary(model_sgd, X_scaled, y, "SGD决策边界")
+
+    # 2. 对偶形式训练
+    print("\n=== 对偶形式 ===")
+    model_dual = DualPerceptron(lr=0.1, max_iter=100)
+    model_dual.fit(X_train, y_train)
+    print(f"测试集准确率: {accuracy_score(y_test, model_dual.predict(X_test)):.4f}")
+    plot_decision_boundary(model_dual, X_scaled, y, "对偶形式决策边界")
+
+    # 3. BGD训练
+    print("\n=== 批量梯度下降（BGD）===")
+    model_bgd = PerceptronBGD(lr=0.1, max_iter=100)
+    model_bgd.fit(X_train, y_train)
+    print(f"测试集准确率: {accuracy_score(y_test, model_bgd.predict(X_test)):.4f}")
+    plot_loss_curve(model_bgd.losses, "BGD损失曲线")
+
+    # 4. Mini-batch训练
+    print("\n=== 小批量梯度下降 ===")
+    model_mini = PerceptronMiniBatch(lr=0.1, max_iter=100, batch_size=10)
+    model_mini.fit(X_train, y_train)
+    print(f"测试集准确率: {accuracy_score(y_test, model_mini.predict(X_test)):.4f}")
+    plot_loss_curve(model_mini.losses, "Mini-batch损失曲线")
+
+    # 5. 不同学习率对比
+    print("\n=== 学习率对比 ===")
+    lrs = [0.001, 0.01, 0.1]
+    plt.figure(figsize=(10,6))
+    for lr in lrs:
+        m = Perceptron(lr=lr, max_iter=50)
+        m.fit(X_train, y_train)
+        plt.plot(m.losses, label=f"lr={lr}")
+    plt.xlabel("迭代轮次")
+    plt.ylabel("误分类数")
+    plt.title("不同学习率收敛速度对比")
+    plt.legend()
+    plt.grid(True)
+    plt.show()
+
+    # 6. 线性不可分数据测试
+    print("\n=== 线性不可分测试 ===")
+    X_noise, y_noise = make_classification(n_samples=100, n_features=2,
+                                           n_redundant=0, flip_y=0.3, random_state=42)
+    y_noise = np.where(y_noise==0, -1, 1)
+    X_noise = scaler.fit_transform(X_noise)
+    model_noise = Perceptron(lr=0.1, max_iter=100)
+    model_noise.fit(X_noise, y_noise)
+    plot_loss_curve(model_noise.losses, "线性不可分损失曲线")
+    plot_decision_boundary(model_noise, X_noise, y_noise, "线性不可分决策边界")
